@@ -38,15 +38,23 @@ A contact must have exchanged keys with you on Occulta v1.9.0 or later to be eli
 
 ## Secure Mode
 
-Groups support Occulta's duress layer model. Each group maintains two independent member lists — one for the real layer, one for the duress layer. Entering your duress PIN switches the group to its duress member list. The real member list is never revealed.
+Groups support Occulta's full multi-layer duress model — the same one individual contacts use. Each of the up to 32 duress depths maintains its own independent member list, so a deeper coercion layer shows a genuinely different decoy group than a shallower one. Entering a duress PIN switches every group to its member list for that specific depth. The real member list is never revealed at any duress depth.
 
-Both member lists are fixed at 32 slots and padded with random data. An observer who cannot decrypt the database cannot determine how many members are in either layer.
+Every depth's member list is fixed at 32 slots and padded with random data. An observer who cannot decrypt the database cannot determine how many members are in any layer, or which layer was most recently edited.
+
+---
+
+## Vault Shard Distribution
+
+*Available in: v1.9.1+*
+
+If you use the Vault's secret-sharing recovery feature, a group message can also carry shard custody traffic to group members who are eligible trustees — the same distribution and recovery flow used for one-on-one messages, extended to groups. A member needs an up-to-date app version, exchanged post-quantum key material, and an available forward-secrecy key for that particular send to receive real shard content; everyone else in the group still receives the message normally.
 
 ---
 
 ## Limits
 
 - Maximum 32 members per layer.
-- No message persistence or conversation threading in v1.9.0.
+- No message persistence or conversation threading.
 - No delivery confirmation — the sender cannot know whether recipients have opened the bundle.
 - No group admin roles or member change notifications.
