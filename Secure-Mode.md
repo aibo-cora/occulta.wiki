@@ -1,6 +1,6 @@
 # Secure Mode
 
-Secure Mode provides defense against coerced device access — border crossings, physical seizure, compelled unlock. It is governed by a feature flag (`secureMode` in `features.plist`, default `true`) and adds no binary overhead when disabled.
+Secure Mode provides defense against coerced device access — physical seizure, compelled unlock, or anyone with the power to force you to hand over your phone. It is governed by a feature flag (`secureMode` in `features.plist`, default `true`) and adds no binary overhead when disabled.
 
 ---
 
