@@ -35,15 +35,17 @@ Configuring Secure Mode requires two PINs:
 
 Entering either PIN triggers the same UI flow and produces the same haptic. The app is visually identical at both depths — same tabs, same settings, same vault layout — but `Manager.Security.isRestricted` filters based on `currentDepth`.
 
-Contact visibility is tracked per-contact via `visibleThroughDepth: Data?` (AES-GCM-encrypted `Int?`) on `Contact.Profile`:
+Contact visibility is tracked per-contact via `visibleThroughDepth: Data` (AES-GCM-encrypted `Int`) on `Contact.Profile`. The field is always encrypted and populated from the moment a contact is created — never left `nil` — so its presence or absence can't itself be inspected as a signal:
 
 | Value | Meaning |
 |---|---|
-| `nil` | Visible at all depths |
+| `Int.max` | Visible at every depth (safe) |
 | `0` | Visible at depth 0 only (sensitive) |
 | `N` | Visible at depths 0 through N |
 
-At depth D, a contact is shown when `decrypt(visibleThroughDepth) == nil || decrypt(visibleThroughDepth) >= D`. Vault entries follow the same model via `VaultEntry.visibleThroughDepth`.
+At depth D, a contact is shown when `decrypt(visibleThroughDepth) >= D` — a ceiling: once visible at a given depth, also visible at every shallower one.
+
+Vault entries use a different rule: `VaultEntry.visibleThroughDepth` is an **exact match**, not a ceiling — an entry is visible only at the precise depth it was created at (`nil` = never classified, always visible). A ceiling would let an entry created at a duress depth leak into the real depth-0 vault; exact match keeps each depth's content strictly its own.
 
 The share index — the list of contacts available in the iOS Share Extension — is filtered to match the current depth. Sensitive contacts never appear in the share sheet in the decoy view.
 
