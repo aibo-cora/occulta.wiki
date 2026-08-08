@@ -15,6 +15,7 @@
 - A quantum adversary recording public keys today for future decryption (hybrid PQ key agreement)
 - A quantum adversary targeting individual forward-secret messages (ML-KEM secrets mixed into every FS session key for PQ contacts)
 - Coerced device access — entering a duress PIN presents a decoy view that is visually and structurally identical to the real one at rest: same UI, same settings, same layout, filtered share index
+- A coercer testing live protocol behavior to detect duress mode — inbound bundles are never rejected because of restriction state, for any contact at any depth, so there is no accept/reject asymmetry between real and duress depths to probe
 
 ---
 
@@ -26,4 +27,5 @@
 - Future message confidentiality after device compromise — forward secrecy protects past messages, not future ones
 - Contacts exchanged before the PQ upgrade remain classical-only until re-exchanged in person
 - A quantum attacker targeting classical-only contacts — prekeys and messages are protected by P-256 ECDH only
-- A sophisticated adversary with extended, active access who probes the app's live behavior beyond visual inspection — full indistinguishability between duress and normal mode against this class of testing is not yet guaranteed and is ongoing hardening work
+- A coercer who has already forced a duress unlock and is watching the screen when a real, previously-hidden contact's genuinely new message arrives — that message decrypts and displays the same as any other, since decryption itself cannot differ by depth without reopening the detection asymmetry above; only the content shown at that moment is exposed, not the mode
+- A contact added during a duress session before this protection existed — no prior version recorded why a contact had a given visibility setting, so a contact from a past coercion event can't be retroactively identified and confined; contacts created going forward are protected from the moment they're created

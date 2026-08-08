@@ -45,9 +45,28 @@ Contact visibility is tracked per-contact via `visibleThroughDepth: Data` (AES-G
 
 At depth D, a contact is shown when `decrypt(visibleThroughDepth) >= D` — a ceiling: once visible at a given depth, also visible at every shallower one.
 
+A second field, `originDepth`, governs contacts created *while already at a duress depth* — a contact a coercer force-pairs live during coercion, for example. These need the opposite rule from an ordinary contact: visible from the depth they were created at and every depth nested deeper than it, never at any depth shallower — including the real depth 0. `originDepth` is a floor, not a ceiling:
+
+| Value | Meaning |
+|---|---|
+| `0` | Created at the real depth — no confinement, `visibleThroughDepth`'s ceiling applies as normal |
+| `N > 0` | Created at duress depth N — visible at N and every depth nested deeper, hidden at any depth shallower than N |
+
+A contact with `originDepth > 0` bypasses the ceiling check entirely, at every depth, including sensitivity reclassification — there is nothing behind such a contact for a coercer to learn by keeping it fully visible from its origin depth onward, so there's no protective purpose in ever hiding it again.
+
 Vault entries use a different rule: `VaultEntry.visibleThroughDepth` is an **exact match**, not a ceiling — an entry is visible only at the precise depth it was created at (`nil` = never classified, always visible). A ceiling would let an entry created at a duress depth leak into the real depth-0 vault; exact match keeps each depth's content strictly its own.
 
 The share index — the list of contacts available in the iOS Share Extension — is filtered to match the current depth. Sensitive contacts never appear in the share sheet in the decoy view.
+
+---
+
+## Inbound Message Handling
+
+No inbound bundle is ever rejected because of restriction state, for any contact, at any depth. An earlier version gated inbound bundles with a check that threw a "not addressed to you" error for a known contact not marked safe at the current depth — correct in isolation, but real mode has no equivalent rejection path for a genuinely known contact, so that outcome was only ever reachable while restricted. A coercer who force-pairs a device live, or who uses an existing contact identity, could read that asymmetry directly as a duress-detection test, independent of anything shown or hidden on screen.
+
+That check is removed entirely. Every bundle from a fingerprint-matched sender decrypts and processes identically, real or duress depth, known-safe or not — the only remaining rejection is a bundle from a sender with no fingerprint match at all, which fails the same way at every depth and carries no depth-dependent signal. A contact with `originDepth > 0` is fully functional immediately, indistinguishable in protocol behavior from a real contact, since there is nothing behind it a coercer doesn't already know.
+
+The one accepted trade: a real, previously-hidden contact's genuinely new message can render on screen the instant it arrives, if a duress depth happens to be active when it does — content a rejection-based gate would previously have kept encrypted. This is deliberate, not an oversight: an app that goes silent exactly when a known contact messages is itself a signal, and suppressing the reveal without suppressing decryption reopens the same detection asymmetry this change closes. See [Security Properties](https://github.com/aibo-cora/occulta/wiki/Security-Properties) for how this trade is scored.
 
 ---
 
@@ -113,3 +132,4 @@ Re-enabling the toggle presents a standard setup sheet. The entered PIN is match
 - `pinEnabledPerDepth` encodes gate state as `UInt8` (not `Bool`) so enabled and disabled entries produce equal-length ciphertexts — a size difference would reveal the disabled slot without decryption.
 - All metadata fields use constant-size encodings for the same reason.
 - The layer store file exists from first launch and is not excluded from the 24-hour rewrite cycle until Secure Mode is active, making the timestamp profile indistinguishable from any other install.
+- No inbound bundle is ever rejected based on restriction state — real and duress depths process every known sender identically, closing a live protocol-behavior test a coercer could otherwise use to detect duress mode without inspecting any content. See [Inbound Message Handling](#inbound-message-handling) above.

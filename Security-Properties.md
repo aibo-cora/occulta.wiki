@@ -25,7 +25,7 @@
 | Backward compatibility | ✅ Classical fallback | v1 peers and iOS < 26 exchange classically, no breakage |
 | Android interoperability | ❌ Not supported | iOS + Secure Enclave only |
 | PIN app lock | ✅ Implemented | SE-bound AES-GCM verifier; constant-time 500ms gate; incremental lockout; grace period |
-| Duress PIN / decoy view | ⚠️ Static indistinguishability | Visually and structurally identical to the real view at rest (same UI, settings, layout); share index filtered. Full indistinguishability against a sophisticated adversary conducting active, extended testing beyond visual inspection is not yet guaranteed and is ongoing hardening work |
+| Duress PIN / decoy view | ✅ Static + live-protocol indistinguishability | Visually identical at rest and behaviorally identical live — inbound bundles are never rejected because of restriction state, closing the accept/reject test a coercer could otherwise use to detect duress mode. Accepted residuals: a hidden contact's genuinely new message can still render on screen during a coercion window (decryption itself must not vary by depth); a contact created during duress before this protection existed can't be identified retroactively |
 | Coercion-resistant toggle | ✅ Implemented | Gate lowers without removing verifiers; unknown PIN at depth > 0 silently creates new layer |
 | Key rotation on activation | ✅ Implemented | 11-step atomic sequence; staged key; WAL-checkpoint ordering; rollback on failure |
 | Layer store (sensitive contact recovery) | ✅ Implemented | 32-slot fixed-size AES-GCM file; exists from first launch; excluded from backup |
