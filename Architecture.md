@@ -14,9 +14,10 @@ Occulta/
 │   │   └── QuantumKeyMaterial.swift  # Codable struct for ML-KEM artifacts
 │   │
 │   ├── Forward+Secrecy/
-│   │   ├── OccultaBundle.swift    # Wire format: version, SecrecyContext, SealedPayload
-│   │   ├── PrekeyManager.swift    # SE prekey lifecycle: generate, retrieve, consume, delete
-│   │   └── ForwardSecrecy.swift   # Per-contact FS state (encrypted at rest)
+│   │   ├── PrekeyRecord.swift          # Per-contact prekey state, sealed at rest (fixed 16 KB)
+│   │   ├── PrekeyBookkeeper.swift      # Which key to seal to, which batch to accept, when keys go
+│   │   ├── PrekeySecretsManager.swift  # SE prekey generation; the pre-2.0.0 Keychain prekeys
+│   │   └── ForwardSecrecy.swift        # Per-contact state from before 2.0.0, read by the migration
 │   │
 │   └── SecureMode/
 │       ├── Manager+Security.swift       # PIN state machine, verifier ops, 11-step key rotation
@@ -35,5 +36,7 @@ Occulta/
 └── UI/
     └── ...
 ```
+
+The bundle wire format (`OccultaBundle.swift`: version, SecrecyContext, SealedPayload) is in the first-party `OccultaCore` package, under `Sources/OccultaFormats/`.
 
 **Dependencies:** All cryptographic operations use Apple-native frameworks only — `CryptoKit`, `Security.framework`, `NearbyInteraction`, and `MultipeerConnectivity`. No external package manager (no CocoaPods, SPM, or Carthage).

@@ -10,10 +10,11 @@
 | Content encryption | ✅ AES-256-GCM | Authenticated encryption, quantum-resistant |
 | Nonce reuse | ✅ Random per message | Each seal call generates a fresh nonce |
 | Bundle integrity | ✅ AAD covers version + key-exchange fields | Tampering causes GCM failure |
-| Forward secrecy | ✅ Per-message, v3fs | Ephemeral + single-use prekeys; SE deletion on decrypt |
+| Forward secrecy | ✅ Per message, while a one-time prekey is held | Ephemeral + one-time prekeys; first batch at the in-person exchange (2.0.1+), refilled at 5; a prekey is removed from the record once it opens a message. Otherwise a temporary last-resort key or the long-term key, and the compose screen says which |
+| Post-compromise security | ❌ Not provided | No Double Ratchet: whoever gets into a device can open what is still sealed to keys it holds |
 | FS quantum resistance | ✅ Direct (PQ contacts) | ML-KEM secrets mixed into every FS session key |
-| FS quantum resistance | ⚠️ Transitive only (classical contacts) | Prekeys protected by classical encryption of delivery payload |
-| Prekey confidentiality | ✅ Encrypted in transit | Public keys travel only inside AES-GCM ciphertext |
+| FS quantum resistance | ⚠️ Transitive only (classical contacts) | Prekeys protected by classical encryption: the delivering message's, or Multipeer's for the first batch |
+| Prekey confidentiality | ⚠️ Except the first batch | Later batches travel inside AES-GCM ciphertext. The first travels in the exchange under Multipeer's encryption only, which a relay that forwards the exchange can read (Bug 243, open, needs a decision) |
 | Metadata leakage | ✅ No contact identifiers on wire | WirePrekey carries id + publicKey only |
 | ML-KEM private key isolation | ✅ Secure Enclave | SE reference released after decapsulation, never persisted |
 | ML-KEM secret storage | ⚠️ Application-layer encrypted | Stored in SwiftData under hybrid local DB key, not SE-wrapped |

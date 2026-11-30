@@ -2,40 +2,68 @@
 
 ## The Problem
 
-Without forward secrecy, every message to a contact is encrypted with the same long-term session key derived from ECDH(ourIdentity, theirIdentity). If either device is compromised, every past and future message between the pair is exposed.
+Without forward secrecy, every message to a contact is encrypted under the same long-term key: ECDH between the two identity keys, or, for a pairing made on 2.0.1 or later, between the pair keys the two phones made for each other at the exchange. Anyone who later gets into either device can open every saved copy of every message between the pair.
 
 ---
 
-## The Solution: Single-Use Prekeys
+## The Solution: One-Time Prekeys
 
-Occulta uses per-message prekeys to achieve forward secrecy. Each device generates batches of P-256 key pairs in the Secure Enclave, tagged `prekey.<contactID>.<uuid>`. The public halves are delivered to the contact inside encrypted payloads. When encrypting a message, the sender consumes one of the recipient's prekeys:
+Each phone makes batches of P-256 key pairs in the Secure Enclave for each contact: 15 one-time keys and one last-resort key (below). The private halves never leave the phone that made them. They are Secure Enclave key blobs kept in that contact's prekey record, which is sealed in the local database, and a blob is useless on any other device's Enclave. The public halves go to the contact.
+
+To send, the sender uses the oldest one-time key it holds from the recipient:
 
 ```
-1. Pop oldest prekey from contact's stored batch
-2. Generate throwaway ephemeral P-256 key pair (in memory, never persisted)
-3. Session key = HKDF(ECDH(ephemeralPriv, prekeyPub), ...)
-4. AES-GCM.seal(SealedPayload, using: sessionKey, authenticating: AAD)
-5. Ephemeral private key discarded immediately
+1. Take the oldest one-time prekey held from the recipient, and remove it
+2. Generate a throwaway ephemeral P-256 key pair (in memory, never stored)
+3. Session key = HKDF(ECDH(ephemeralPriv, prekeyPub) [|| ML-KEM secrets], ...)
+4. AES-GCM.seal(payload, using: sessionKey, authenticating: AAD)
+5. Discard the ephemeral private key
 ```
 
-On decryption, the recipient reconstructs the SE tag from the prekey ID in the bundle, retrieves the SE-wrapped private key, derives the same session key, opens the payload, and **immediately deletes the prekey from the Secure Enclave**. That prekey can never be used again. The session key never existed in persistent storage on either side.
+The recipient finds its private key by the prekey ID in the bundle, derives the same session key and opens the message. As soon as the key has opened it, before any later check, the recipient removes the key from the contact's prekey record, so a bundle rejected afterwards doesn't leave its key behind. Neither side ever stores the session key.
 
 ---
 
-## Prekey Delivery
+## Where the Keys Come From
 
-Prekey public keys are never exposed in the clear. They travel exclusively inside AES-GCM-encrypted `SealedPayload` blobs — the same ciphertext that carries the message content. This is enforced at the type level: `WirePrekey` only appears inside `SealedPayload`, never in the unencrypted `SecrecyContext` (AAD).
+**At the exchange.** Since 2.0.1, each phone puts its first batch for the other in the identity message of the in-person exchange. The batch's digest is in the transcript the verification words cover, so a batch changed in transit changes the words. The first message to a new contact is therefore forward secret too.
 
-New prekey batches are generated reactively: when a device receives a `longTermFallback` bundle (meaning the sender had no prekeys left to use), it generates a fresh batch and attaches it to the next outbound message. There is no speculative generation.
+**Refills.** When a message from the contact leaves them holding 5 or fewer of your one-time keys, your phone makes a new batch, and it rides your next message to them. It keeps riding every message until the contact uses a key from it, which shows it arrived. Only one new batch waits at a time.
+
+**The last-resort key.** If the contact has used every one-time key of yours they hold, for example after 15 messages with no reply, their phone seals to the last-resort key from your batch. The message key still comes from a fresh ephemeral key, but the last-resort key can be used for more than one message, so it is kept until the contact moves to a newer batch, and deleted 30 days after that. A message sealed to it tells your phone the contact is out of keys, and your next message brings them a new batch. The bundle doesn't carry the last-resort key's ID: it carries HMAC-SHA256 of the ephemeral public key, keyed with that ID, so two such bundles don't share an ID. The last-resort key is used only in the group bundle format, whose sender signature authenticates it. Every build since 1.9.0 sends that format.
+
+**The long-term key.** A message goes under the long-term key only when the sender holds none of the recipient's keys, not even a last-resort key. That happens:
+- with a contact paired before 2.0.1, or in an exchange where a phone couldn't make its batch, until a message from the contact brings you their keys;
+- with a contact whose introduction card you imported, until their first reply brings you their keys.
+
+---
+
+## What the Compose Screen Shows
+
+Before you send, the compose screen shows which key the message will be sealed to:
+
+| Label | Key | What it means |
+|---|---|---|
+| Single View · Forward Secret | A one-time prekey | Once the recipient opens it, their phone can no longer open saved copies. |
+| Multiple Views · Temporary Key | The last-resort key | Anyone who gets into the recipient's device can open it for 30 days or more, until the temporary key expires. |
+| Multiple Views · Long-Term Key | The long-term key | Anyone who gets into either device can open it, with no time limit. |
+
+Messages to a contact whose introduction card you imported, sealed to their card key, are labelled Standard Encryption.
+
+---
+
+## Limits
+
+**No recovery after a compromise.** Occulta has no Double Ratchet. Forward secrecy protects messages whose key is already gone. Someone who gets into a phone can open whatever is still sealed to a key it holds: messages not yet opened, temporary-key messages still in their window, and long-term messages.
+
+**The first batch's privacy (Bug 243).** The batch handed over at the exchange travels under Multipeer Connectivity's encryption only, which doesn't authenticate the other phone. A relay that forwards the exchange unchanged keeps the verification words matching and can read the batch's key IDs, and then recognize the bundles sealed to that batch. It learns nothing of their content, and forward secrecy and the sender proof hold. **Open, needs a decision:** see Bug 243 in `Docs/Features/Secure Mode/bugs.md`.
 
 ---
 
 ## Quantum Resistance
 
-Prekey public keys are P-256 — classically secure but quantum-vulnerable in isolation. Two layers protect them:
+Prekey public keys are P-256: classically secure, but not quantum-resistant on their own.
 
-**Direct protection:** For PQ contacts, every session key (including fallback messages that carry prekey batches) is derived from both ECDH and ML-KEM material. A quantum attacker cannot decrypt the payload containing the prekeys without breaking ML-KEM.
+**Contacts with ML-KEM material** (exchanged with both phones on iOS 26+). Every session key, forward-secret or not, mixes in the ML-KEM shared secrets from the exchange. Breaking the P-256 ECDH between the ephemeral key and the prekey is not enough to open a message: the ML-KEM component remains unbroken. Batches after the first travel inside such messages. The first batch travels in the exchange under Multipeer's encryption, which Apple doesn't describe as post-quantum, so a recorded exchange may someday show its key IDs, though it opens no message.
 
-**Structural protection:** Even if a quantum attacker obtained a prekey public key, they cannot break any message encrypted with that prekey. Every FS session key for PQ contacts includes ML-KEM shared secrets in the HKDF input. Breaking the P-256 ECDH(ephemeral, prekey) is insufficient — the ML-KEM component remains unbroken.
-
-For classical-only contacts (no ML-KEM material), prekeys are protected only by the classical encryption of the payload that delivered them. A future quantum attacker who recorded the exchange could eventually break the P-256 ECDH, recover the prekey public keys, and then break individual messages. Re-exchange in person on iOS 26+ to upgrade to hybrid PQ protection.
+**Classical-only contacts** (no ML-KEM material). Messages, and the batches that ride them, are protected by P-256 alone, and the first batch by Multipeer's encryption. A future quantum attacker who recorded the exchange or the messages could recover the prekey public keys and then open individual messages. Re-exchange in person with both phones on iOS 26+ to move to hybrid protection.

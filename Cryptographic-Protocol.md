@@ -25,10 +25,12 @@ The public key is exported in **X9.63 uncompressed point format** (65 bytes: `0x
 |---|---|---|
 | P-256 identity key | `master.key.privacy.turtles.are.cute` | Long-term identity, ECDH for transport and local DB |
 | P-256 local DB key | `local.db.se.key.occulta` | ECDH component of hybrid local encryption key |
-| P-256 prekeys | `prekey.<contactID>.<uuid>` | Per-message forward secrecy, deleted after single use |
+| P-256 prekeys made before 2.0.0 | `prekey.<contactID>.<uuid>` | Older one-time prekeys, deleted 30 days after the contact first uses a newer one |
 | P-256 Secure Mode key | `app.layer.key.occulta.v1` | PIN verifier derivation and blob key derivation (HKDF input) |
 
 These keys are stored in the Keychain database as SE-wrapped blobs. The Secure Enclave never releases the unwrapped key material — all cryptographic operations (ECDH, signing) are performed inside the SE chip. An attacker who extracts the Keychain database gets wrapped blobs that are unusable without physical access to the specific SE that created them.
+
+Prekeys made since 2.0.0 are not Keychain items: each is a Secure Enclave key whose wrapped blob is kept only in the contact's sealed prekey record (below).
 
 ### Keychain items (not SE-protected)
 
@@ -45,7 +47,7 @@ Stored as `kSecClassGenericPassword` with `kSecAttrAccessibleWhenUnlockedThisDev
 | Contact names, metadata | Hybrid local DB key | Contact records at rest |
 | Peer P-256 public keys | Hybrid local DB key | Stored for ECDH when encrypting to a contact |
 | `QuantumKeyMaterial` | Hybrid local DB key | ML-KEM shared secrets + ciphertexts from exchange |
-| `ForwardSecrecy` struct | Hybrid local DB key | Inbound prekey batches, pending outbound batch |
+| `PrekeyRecord` (one per contact, fixed 16 KB) | Hybrid local DB key | Our prekeys as SE key blobs, the contact's prekeys, our pending batch |
 
 All SwiftData fields containing sensitive data are encrypted with AES-256-GCM before being written to the database. The encryption key is derived from both the SE-protected local DB key and the random Keychain component via HKDF. Decryption requires access to both the specific Secure Enclave and the specific Keychain — neither alone is sufficient.
 
