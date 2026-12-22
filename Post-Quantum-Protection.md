@@ -31,7 +31,7 @@ Both sides now hold `secret_AB` and `secret_BA`. These are sorted lexicographica
 
 ## Storage
 
-All ML-KEM artifacts from the exchange — both shared secrets and both ciphertexts — are grouped in a single `QuantumKeyMaterial` struct, encrypted as one AES-GCM blob, and stored on the contact record in SwiftData. The encryption key is the hybrid local DB key (SE + random component). The ML-KEM shared secrets are application-layer encrypted like all other contact data.
+All ML-KEM artifacts from the exchange — both shared secrets and both ciphertexts — are grouped in a single `QuantumKeyMaterial` struct, encrypted as one AES-GCM blob, and stored on the contact record in SwiftData. The encryption key is the local DB key, which can only be derived with this device's Secure Enclave (see [Cryptographic Protocol](https://github.com/aibo-cora/occulta/wiki/Cryptographic-Protocol)). The Enclave can hold an ML-KEM private key but has no way to store a shared secret, so the secrets are in app memory while a message is sealed or opened. Code running as Occulta on an unlocked, compromised phone can read them. Someone who learns only these secrets has removed the quantum protection for that contact, but still has to break the P-256 part.
 
 ---
 

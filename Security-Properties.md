@@ -17,7 +17,8 @@
 | Prekey confidentiality | ⚠️ Except the first batch | Later batches travel inside AES-GCM ciphertext. The first travels in the exchange under Multipeer's encryption only, which a relay that forwards the exchange can read (Bug 243, open, needs a decision) |
 | Metadata leakage | ✅ No contact identifiers on wire | WirePrekey carries id + publicKey only |
 | ML-KEM private key isolation | ✅ Secure Enclave | SE reference released after decapsulation, never persisted |
-| ML-KEM secret storage | ⚠️ Application-layer encrypted | Stored in SwiftData under hybrid local DB key, not SE-wrapped |
+| ML-KEM secret storage | ⚠️ Encrypted under a Secure Enclave-derived key | The Enclave can hold an ML-KEM private key but not a shared secret, so the secrets are stored encrypted, under a key only this device's Enclave can help derive, and are in app memory while used. Code running as Occulta on an unlocked, compromised phone can read them |
+| Attachment names, types and sizes | ✅ Encrypted in the bundle | The total size of the `.occ` file is visible and not padded; with one attachment it is close to that file's size |
 | MITM during exchange | ✅ Diceware verification + peer ID guard | Human-verifiable, nonce-freshened |
 | Proximity spoofing | ✅ UWB hardware enforcement | ≤ 0.25m threshold |
 | Server-side exposure | ✅ None | No backend exists |

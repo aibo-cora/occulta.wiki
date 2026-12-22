@@ -24,7 +24,7 @@ The public key is exported in **X9.63 uncompressed point format** (65 bytes: `0x
 | Key | Tag / Account | Purpose |
 |---|---|---|
 | P-256 identity key | `master.key.privacy.turtles.are.cute` | Long-term identity, ECDH for transport and local DB |
-| P-256 local DB key | `local.db.se.key.occulta` | ECDH component of hybrid local encryption key |
+| P-256 local DB key | `local.db.se.key.occulta` | Secure Enclave part of the local database key |
 | P-256 prekeys made before 2.0.0 | `prekey.<contactID>.<uuid>` | Older one-time prekeys, deleted 30 days after the contact first uses a newer one |
 | P-256 Secure Mode key | `app.layer.key.occulta.v1` | PIN verifier derivation and blob key derivation (HKDF input) |
 
@@ -36,7 +36,8 @@ Prekeys made since 2.0.0 are not Keychain items: each is a Secure Enclave key wh
 
 | Item | Account | Purpose |
 |---|---|---|
-| Random component | `local.db.random.key.occulta` | 256-bit random half of hybrid local DB encryption key |
+| Random component | `local.db.random.key.occulta` | 256-bit random part of the local database key |
+| ML-KEM record (iOS 26+) | `local.db.pq.key.occulta` | The wrapped blob of a Secure Enclave ML-KEM-1024 key, usable only by this Enclave, and the ciphertext it decapsulates for the local database key |
 
 Stored as `kSecClassGenericPassword` with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`. Not SE-wrapped, but encrypted at rest by iOS Data Protection and excluded from backups.
 
@@ -49,7 +50,7 @@ Stored as `kSecClassGenericPassword` with `kSecAttrAccessibleWhenUnlockedThisDev
 | `QuantumKeyMaterial` | Hybrid local DB key | ML-KEM shared secrets + ciphertexts from exchange |
 | `PrekeyRecord` (one per contact, fixed 16 KB) | Hybrid local DB key | Our prekeys as SE key blobs, the contact's prekeys, our pending batch |
 
-All SwiftData fields containing sensitive data are encrypted with AES-256-GCM before being written to the database. The encryption key is derived from both the SE-protected local DB key and the random Keychain component via HKDF. Decryption requires access to both the specific Secure Enclave and the specific Keychain — neither alone is sufficient.
+All SwiftData fields containing sensitive data are encrypted with AES-256-GCM before being written to the database. The encryption key is derived via HKDF from the SE-protected local DB key, the random Keychain component and, on iOS 26+, a Secure Enclave ML-KEM secret. Decryption requires access to both the specific Secure Enclave and the specific Keychain — neither alone is sufficient.
 
 ---
 
@@ -112,24 +113,34 @@ AES-256-GCM is quantum-resistant — Grover's algorithm reduces effective key st
 ## Local Database Encryption
 
 ```
-Component 1 — SE-derived:
-  ECDH(localDB_SE_privkey, G)  →  32 bytes
-  where G is the P-256 generator base point (fixed, embedded in app)
+t  = ECDH(localDB_SE_privkey, P)             32 bytes, computed inside the Secure Enclave
+     P is a fixed P-256 point whose discrete logarithm nobody knows
+ss = ML-KEM-1024 decapsulation of a stored
+     ciphertext c by a Secure Enclave key    32 bytes, iOS 26+ only
+r  = random value stored in the Keychain     32 bytes, generated once, this device only
 
-Component 2 — Random:
-  256-bit random value stored in Keychain
-  Generated once via SecRandomCopyBytes, never rotated
-
-Hybrid key:
+iOS 26+:
   HKDF<SHA256>(
-    IKM:    SE_component || random_component   [64 bytes]
-    Salt:   localDB_SE_public_key_x963         [65 bytes]
-    Info:   "Occulta-v2-local-db-pq-2026"
+    IKM:    t || ss || r
+    Salt:   localDB_SE_public_key_x963
+    Info:   "Occulta-v3-local-db-pq-2026" || SHA-256(c)
+    Output: 32 bytes → SymmetricKey (AES-256)
+  )
+
+Below iOS 26:
+  HKDF<SHA256>(
+    IKM:    t || r
+    Salt:   localDB_SE_public_key_x963
+    Info:   "Occulta-v3-local-db-2026"
     Output: 32 bytes → SymmetricKey (AES-256)
   )
 ```
 
-The SE component provides hardware binding. The random component provides post-quantum resistance — a quantum adversary who recovers the SE private key via Shor's algorithm still faces ~2^128 (Grover's bound) on the 256-bit random half. An attacker needs both components to derive the hybrid key.
+Deriving the key takes this phone's Secure Enclave as well as the Keychain value, so a copy of the app's files, even with that value, can't be decrypted on another machine. The Enclave does the work for the app whenever the phone is unlocked, so this does not protect against code running as Occulta on an unlocked, compromised phone.
+
+Against a quantum adversary, the P-256 part gives no protection. The Keychain value and, on iOS 26+, the ML-KEM secret do.
+
+Releases before 2.0.0 used an earlier derivation. Later releases move existing data to this one at launch.
 
 Restoring a backup to a different device renders local data permanently inaccessible. This is the intended security posture.
 
