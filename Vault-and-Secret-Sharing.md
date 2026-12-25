@@ -1,6 +1,6 @@
 # Vault & Secret Sharing
 
-Occulta Vault stores encrypted entries (label + content). Each entry has its own randomly generated **per-entry key (PEK)** — the vault master key only wraps the PEK, not the content directly. Recovery can be scoped per entry: different entries can have different trustees and different thresholds.
+Occulta Vault stores encrypted entries (label + content). Each entry has its own randomly generated **per-entry key (PEK)** — the vault master key only wraps the PEK, not the content directly. A backup file, sealed under a separate **backup key**, protects against losing the phone. The backup key is split among people you choose, your trustees.
 
 ---
 
@@ -15,11 +15,27 @@ vault key (SE-derived)
 
 ---
 
+## Backup File and Backup Key
+
+```
+backup key  = 32 random bytes, stored sealed under the vault key
+.occbak     = AES-GCM(all entries of this layer, key: backup key)
+pieces      = Shamir split of the backup key, one per trustee
+```
+
+Trustees hold pieces of the key and never the file. The file alone can't be read, and neither can the pieces. Someone needs both, so keep the file away from your trustees.
+
+Each Secure Mode layer has its own backup key. Removing a trustee makes a new key, and a trustee whose identity key changes is sent a new piece automatically.
+
+---
+
 ## Shamir's Secret Sharing
 
-The PEK is split using SSS over GF(2⁸) (Lagrange interpolation, field polynomial 0x11B). A threshold-of-n split produces n shards; any k ≥ threshold reconstruct the PEK. With fewer than k shards an attacker learns nothing about the PEK — information-theoretic security, not computational.
+The backup key is split using SSS over GF(2⁸) (Lagrange interpolation, field polynomial 0x11B). Any k of the n pieces give the key back. Fewer than k say nothing about it, however much computing power someone has.
 
-Splitting is per-entry. Different entries use independent random polynomials; shards from different distributions are incompatible and fail GCM authentication if mixed.
+Pieces from different splits don't combine: the result fails to open the file.
+
+Up to 1.10.3 each entry's own key could also be split. That was retired in 1.11.0. On a new phone the entry itself is missing, so having its key back didn't help.
 
 ---
 
@@ -32,7 +48,7 @@ Each shard is wrapped in a `SignedAttribute(category: .shard)` signed by the own
 ∥ createdAt UInt64 BE ∥ expiry flag ∥ shardBytes
 ```
 
-`entryID` binding prevents a shard from a previous PEK generation from being accepted against a rotated entry. `createdAt`/`expiresAt` in the payload prevent a trustee from extending validity by editing stored JSON — any modification invalidates the ECDSA signature.
+For a backup piece, `entryID` is the ID of that distribution, so a piece of an old backup key isn't accepted for a new one. `createdAt`/`expiresAt` in the payload prevent a trustee from extending validity by editing stored JSON — any modification invalidates the ECDSA signature.
 
 On a new device the owner's SE key is gone; signature verification is skipped. GCM authentication on reconstruction substitutes as the integrity check.
 
@@ -40,7 +56,9 @@ On a new device the owner's SE key is gone; signature verification is skipped. G
 
 ## Shard Delivery
 
-Shards are delivered as `.occ` bundles using `longTermFallback` + **mandatory ML-KEM**. A contact without ML-KEM key material cannot be selected as a trustee. This gates every shard bundle behind a session key that requires breaking ML-KEM-1024 in addition to P-256 — the only practical defence against harvest-now-decrypt-later attacks.
+Pieces travel inside ordinary messages, sealed to a one-time prekey and with **ML-KEM always required**. If no one-time key is left for that trustee, the piece waits for a later message. A contact paired without ML-KEM can't be chosen as a trustee, and neither can someone you know only through an introduction card.
+
+A piece is worth recording for years, so it is never sent under protection a future quantum computer could break.
 
 ---
 
@@ -54,28 +72,28 @@ No plaintext column links a shard to a specific contact. Cold-disk forensics lea
 
 ---
 
-## Shard Custody Key
+## Custody Keys
 
-A dedicated SE key (tag `"shard.custody.occulta"`, device-unlock level, no biometric) is used exclusively for shard operations. Two symmetric keys are HKDF-derived from it:
+A Secure Enclave key of its own (tag `shard.custody.occulta`, no Face ID) is used only for backup pieces. Two keys are derived from it:
 
-| Symmetric key       | HKDF info                         | Seals            |
-|---------------------|-----------------------------------|------------------|
-| Shard custody key   | `Occulta-v1-shard-custody-2026`   | CustodyShard     |
-| Recovery buffer key | `Occulta-v1-recovery-buffer-2026` | ReconstructShard |
+| Key | HKDF info, iOS 26+ | Below iOS 26 | Seals |
+|---|---|---|---|
+| Custody key | `Occulta-v2-shard-custody-pq-2026` | `Occulta-v2-shard-custody-2026` | Pieces you hold for others |
+| Restore key | `Occulta-v2-restore-buffer-pq-2026` | `Occulta-v2-restore-buffer-2026` | Your own pieces as they return |
 
-Device-unlock (not biometric) allows shard bundles to be stored automatically on receipt without requiring the user to open the app.
+There is no Face ID on them so that a piece can be stored as soon as it arrives. How they are derived: [Keys](Keys#2-keys-that-seal-data-on-the-phone).
 
 ---
 
-## Reconstruction
+## Restoring on a New Phone
 
-1. Trustees detect Alice's key change during proximity exchange and auto-return shards via `.handback` operations in the next outbound bundle.
-2. Alice's app buffers arriving shards in `ReconstructShard` (encrypted under the recovery buffer key).
-3. When ≥ k shards are buffered, `tryFinalizeReconstruction` runs automatically.
-4. Old device: verify each shard's ECDSA signature. New device: skip, rely on GCM.
-5. `ShamirSecretSharing.reconstruct(shares:)` → 32-byte PEK.
-6. `AES.GCM.open(encryptedContent, using: PEK)` — success confirms shard integrity.
-7. Re-wrap PEK under current vault key; zero PEK bytes immediately.
+1. Pair with your trustees again in person. Their phones notice that your key changed and return your pieces with their next message.
+2. The pieces are kept sealed under the restore key. Only pieces from trustees visible at the current Secure Mode layer count.
+3. Choose Restore from Backup in the Vault tab and open the `.occbak` file. It is one attempt, and the file is not kept.
+4. The pieces are combined, and the whole backup is checked before anything is written. If a piece is damaged, other combinations are tried.
+5. The entries are sealed again under the new phone's vault key.
+
+A new phone can't check the pieces' signatures, because the key that made them stayed on the old phone. The backup file itself is the check: it opens only with the right key.
 
 ---
 
@@ -84,26 +102,17 @@ Device-unlock (not biometric) allows shard bundles to be stored automatically on
 | Threat | Defence |
 |--------|---------|
 | < k shards | Information-theoretically zero leakage |
-| Stale shards (old PEK) | GCM decryption fails immediately |
+| Pieces of an old backup key | The file doesn't open |
 | Tampered shard | ECDSA fails (normal); GCM fails on new device |
-| Shard mixing across entries | GCM authentication rejects incompatible shares |
+| Pieces of different splits mixed | The file doesn't open |
 | HNDL (quantum adversary archives bundles) | Mandatory ML-KEM-1024 in session key |
 | Trustee device loss | Owner detects fingerprint change → marks shard `.lost`; UI prompts redistribution |
 
 ---
 
-## Recovery Health Monitoring
+## Recovery Status
 
-The Vault tab surfaces three readiness signals inline.
+The Vault tab shows where your backup stands:
 
-**Per-entry key (PEK) health** — entries whose shard distribution has fallen below threshold (trustees lost devices, shards revoked) appear in a "Needs Attention" section with a critical or degraded label. Only active (`.pending` / `.confirmed`) shards count toward coverage.
-
-**Backup encryption key (BEK) status** — a permanent row in the vault list tracks whether the BEK has been distributed and how many trustees have confirmed receipt. Vault export is gated on reaching threshold confirmation.
-
-**Backup staleness** — three conditions invalidate an existing backup and surface as tappable rows: new entries added since last export, BEK rotated (existing backup permanently unrestorable), or trustee set changed. Each routes directly to the export flow.
-
----
-
-## Shard Indicator
-
-Every entry in the vault list carries a glyph in its trailing position. When no shard distribution has been configured the glyph is grayscale and dimmed — a passive cue that the entry's encryption key has no recovery path. Once any distribution is marked for delivery the glyph switches to full colour with a soft purple glow.
+- **Trustees:** how many have confirmed their piece and how many you need, for example "1 of 3 trustees confirmed · 2 needed". Export opens once enough have confirmed.
+- **Backup out of date:** entries were added since the last export, the backup key changed (the old file can no longer be restored), or the trustees changed. Each leads to the export screen.

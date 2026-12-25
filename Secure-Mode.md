@@ -11,14 +11,14 @@ When a PIN is configured, `PINEntry` overlays the app on every cold launch and a
 PIN verifiers are AES-GCM blobs derived via the Secure Enclave:
 
 ```
-verifier = AES-GCM(
-  key:  HKDF-SHA256(seKey, info: label ∥ pin),
-  msg:  sentinel
-)
+inner    = AES-GCM(key: HKDF-SHA256(seKey, info: label ∥ pin), msg: sentinel)
+verifier = AES-GCM(key: wrapKey, msg: inner)
+
 SE key tag: "app.layer.key.occulta.v1"  (opaque)
+wrapKey:    needs the Secure Enclave, the Keychain secret and, on iOS 26+, an ML-KEM secret
 ```
 
-The SE binding is the real rate-limiter — the verifier is useless without the physical device. A constant 500 ms timing gate equalizes response time across correct, incorrect, and duress entries so timing does not leak which branch was taken.
+The wrap (2.0.0) means a copied verifier can't be tested against guessed PINs away from the phone. See [Keys](Keys). A constant 500 ms timing gate equalizes response time across correct, incorrect, and duress entries so timing does not leak which branch was taken.
 
 Wrong attempts trigger an incremental lockout: no delay for the first 5 attempts, then 1 min → 2 min → 5 min → … → 24 h from attempt 20 onward. The lockout counter survives app kills (persisted in `AppLayerConfig`, excluded from backup).
 
@@ -56,7 +56,7 @@ A contact with `originDepth > 0` bypasses the ceiling check entirely, at every d
 
 Vault entries use a different rule: `VaultEntry.visibleThroughDepth` is an **exact match**, not a ceiling — an entry is visible only at the precise depth it was created at (`nil` = never classified, always visible). A ceiling would let an entry created at a duress depth leak into the real depth-0 vault; exact match keeps each depth's content strictly its own.
 
-The share index — the list of contacts available in the iOS Share Extension — is filtered to match the current depth. Sensitive contacts never appear in the share sheet in the decoy view.
+The share extension holds no list of contacts. It hands the files to the app, and the recipient is picked there, behind the PIN and at the current depth (1.10.3).
 
 ---
 
@@ -70,46 +70,19 @@ The one accepted trade: a real, previously-hidden contact's genuinely new messag
 
 ---
 
-## Key Rotation on Activation
+## Activation
 
-Activation triggers an 11-step atomic key rotation to cryptographically separate real and decoy data:
+Turning Secure Mode on checks your current PIN, refuses a duress PIN that is already in use, and saves the new layer's verifiers. Nothing else changes: no contact is moved or re-encrypted, and turning it off again doesn't touch them either.
 
-```
-1.  Verify current PIN
-2.  Create a staged local database key
-3.  Derive the layer store encryption key
-4.  Classify contacts: sensitive → blob; safe → stay in DB
-5.  Migrate any untagged contacts
-6.  Seal sensitive contacts into an encrypted slot in the layer store
-7.  (reserved)
-8.  Re-encrypt all contacts and vault depth fields under the staged key
-9.  Commit the staged key  ← point of no return
-10. WAL checkpoint — flush staged-key writes to the main SQLite file
-11. Delete superseded key material
-```
+Up to 1.10.3, activation re-encrypted every contact under a new key and moved the sensitive ones to a separate file. That was removed in 1.11.0. It was slow, could lose data when interrupted, and left traces of having happened. Anything left over from those versions is removed, at the latest by Erase All Data.
 
-On failure before commit the staged key is rolled back and no state changes. On failure after commit, `forceDeactivateForRecovery` removes the duress verifier without key rotation as a last resort.
-
----
-
-## Layer Store
-
-A 32-slot fixed-size file (`<UUID>.occbak`, ≈ 1 MB) holds the sealed sensitive contacts. Every slot is AES-GCM encrypted to exactly 32 KB of plaintext, zero-padded. All 32 slots are re-sealed with fresh nonces on every push and pop — slot layout reveals nothing.
-
-```
-layerKey = HKDF-SHA256(seKey, info: "layer-store-key")
-slot     = AES-GCM(layerKey, zeroPadded(payload), randomNonce)
-```
-
-The file has no header, no magic bytes, and no version field. It exists on every install from first launch and is rewritten every 24 hours when Secure Mode is inactive, so its creation timestamp predates any security event and its modification timestamps correlate with normal app activity.
-
-File properties: `.completeFileProtection`, `isExcludedFromBackup = true`.
+Hiding is done by the app, not by separate keys. It stops someone using the app, not someone who can extract data from an unlocked phone. In 2.1.0 each layer gets a key of its own: see [Features](Features#in-development-for-210).
 
 ---
 
 ## Multi-Layer Support
 
-The architecture supports up to 32 nested duress layers. A second activation from within the decoy view creates a deeper decoy, each with its own duress PIN and contact set. Entering any PIN from a cold start routes directly to the correct depth — cold-start routing aliases written at activation mean no intermediate layers need to be stepped through.
+The architecture supports 32 layers: the real one and up to 31 nested duress layers. A second activation from within the decoy view creates a deeper decoy, each with its own duress PIN and contact set. Entering any PIN from a cold start routes directly to the correct depth — cold-start routing aliases written at activation mean no intermediate layers need to be stepped through.
 
 ---
 
@@ -131,5 +104,4 @@ Re-enabling the toggle presents a standard setup sheet. The entered PIN is match
 - Verifier arrays are always padded to exactly 32 entries. Filler entries are random bytes of identical size to real verifiers; only the SE key can distinguish them.
 - `pinEnabledPerDepth` encodes gate state as `UInt8` (not `Bool`) so enabled and disabled entries produce equal-length ciphertexts — a size difference would reveal the disabled slot without decryption.
 - All metadata fields use constant-size encodings for the same reason.
-- The layer store file exists from first launch and is not excluded from the 24-hour rewrite cycle until Secure Mode is active, making the timestamp profile indistinguishable from any other install.
 - No inbound bundle is ever rejected based on restriction state — real and duress depths process every known sender identically, closing a live protocol-behavior test a coercer could otherwise use to detect duress mode without inspecting any content. See [Inbound Message Handling](#inbound-message-handling) above.

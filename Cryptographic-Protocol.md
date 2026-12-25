@@ -19,14 +19,19 @@ The public key is exported in **X9.63 uncompressed point format** (65 bytes: `0x
 
 ## Key Storage Model
 
+The main keys are below. [Keys](Keys) lists every one, with its label and when it is deleted.
+
 ### Secure Enclave–protected keys (Keychain, wrapped by SE hardware)
 
 | Key | Tag / Account | Purpose |
 |---|---|---|
-| P-256 identity key | `master.key.privacy.turtles.are.cute` | Long-term identity, ECDH for transport and local DB |
+| P-256 identity key | `master.key.privacy.turtles.are.cute` | Long-term identity: signing, and ECDH for transport |
 | P-256 local DB key | `local.db.se.key.occulta` | Secure Enclave part of the local database key |
 | P-256 prekeys made before 2.0.0 | `prekey.<contactID>.<uuid>` | Older one-time prekeys, deleted 30 days after the contact first uses a newer one |
-| P-256 Secure Mode key | `app.layer.key.occulta.v1` | PIN verifier derivation and blob key derivation (HKDF input) |
+| P-256 Secure Mode key | `app.layer.key.occulta.v1` | PIN verifiers |
+| P-256 vault key | `vault.key.occulta.v1` | Secure Enclave part of the vault key. Needs Face ID or the passcode |
+| P-256 custody key | `shard.custody.occulta` | Secure Enclave part of the keys for backup pieces |
+| P-256 share staging key | `share.index.se.key.occulta` | Files passed from the share extension to the app |
 
 These keys are stored in the Keychain database as SE-wrapped blobs. The Secure Enclave never releases the unwrapped key material — all cryptographic operations (ECDH, signing) are performed inside the SE chip. An attacker who extracts the Keychain database gets wrapped blobs that are unusable without physical access to the specific SE that created them.
 
@@ -161,11 +166,17 @@ Output:     hex-encoded signature string
 
 ## Verification Words (Diceware)
 
-After a key exchange completes, both parties see a set of human-readable **Diceware words** derived from the shared key material. Both parties must read these words aloud and confirm they match before the key is stored.
+After a key exchange, both people see five **Diceware words** worked out from the shared key material. They read them aloud, and the contact is saved once they match.
 
-For hybrid PQ exchanges, the Diceware derivation includes both exchange nonces (16 bytes each, committed in the discovery message before proximity is confirmed) so that verification words are unique on every exchange session, even between the same key pairs.
+Since 2.0.5 the words cover every message of the exchange:
 
 ```
-Classical:  HKDF(ECDH_secret, info: "Occulta-v1-transport-2025")
-Hybrid PQ:  HKDF(ECDH_secret || ML-KEM_secrets, info: "Occulta-v2-diceware-2026" || sorted(nonce_A, nonce_B))
+IKM  = [ECDH(pair keys) ||] ECDH(identity keys) [|| ML-KEM secrets, sorted]
+Salt = the two identity keys XORed
+Info = "Occulta-v2-exchange-words-committed-2026" || shape || both nonces, sorted || SHA-256 transcript of the exchange
 ```
+
+- Each phone sends a hash of its random nonce first and the nonce itself last. Whatever someone in the middle sends is fixed before they know either nonce, so they can't search for values that make the words match.
+- Removing the ML-KEM key from a message changes the transcript, and so the words.
+- The words are different at every exchange, also between the same two phones.
+- A phone older than 2.0.5 sends no hash and is refused.

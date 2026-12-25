@@ -16,7 +16,7 @@
 - Compromise of long-term keys exposing past messages (forward secrecy)
 - A quantum adversary recording public keys today for future decryption (hybrid PQ key agreement)
 - A quantum adversary targeting individual forward-secret messages (ML-KEM secrets mixed into every FS session key for PQ contacts)
-- Coerced device access — entering a duress PIN presents a decoy view that is visually and structurally identical to the real one at rest: same UI, same settings, same layout, filtered share index
+- Coerced device access — entering a duress PIN presents a decoy view that is visually and structurally identical to the real one at rest: same UI, same settings, same layout
 - A coercer testing live protocol behavior to detect duress mode — inbound bundles are never rejected because of restriction state, for any contact at any depth, so there is no accept/reject asymmetry between real and duress depths to probe
 
 ---
